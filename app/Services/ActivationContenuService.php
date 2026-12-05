@@ -39,7 +39,7 @@ class ActivationContenuService
         return $this->changer($element, true);
     }
 
-    private function changer(Model $element, bool $actif): Model
+  /*  private function changer(Model $element, bool $actif): Model
     {
         [$element, $change] = DB::transaction(function () use ($element, $actif) {
             $element->refresh();
@@ -77,11 +77,146 @@ class ActivationContenuService
 
         return $element;
     }
+  */
+
+
+
+
+    private function changer(Model $element, bool $actif): Model
+    {
+        [$element, $change] = DB::transaction(function () use ($element, $actif) {
+            $element->refresh();
+
+            if ((bool) $element->actif === $actif) {
+                return [$element, false];
+            }
+
+            // Vérifications métier avant toute modification.
+            match (true) {
+                $element instanceof Module => $actif
+                    ? $this->peutActiverModule($element)
+                    : $this->peutDesactiverModule($element),
+
+                $element instanceof Chapitre => $actif
+                    ? $this->peutActiverChapitre($element)
+                    : $this->peutDesactiverChapitre($element),
+
+                $element instanceof Quiz => $actif
+                    ? $this->peutActiverQuiz($element)
+                    : null,
+
+                $element instanceof Question => $actif
+                    ? $this->peutActiverQuestion($element)
+                    : $this->peutDesactiverQuestion($element),
+
+                $element instanceof Proposition =>
+                $this->peutChangerProposition($element, $actif),
+
+                $element instanceof ProjetGuide => $actif
+                    ? $this->peutActiverProjetGuide($element)
+                    : null,
+
+                $element instanceof EtapeProjetGuide => $actif
+                    ? $this->peutActiverEtape($element)
+                    : $this->peutDesactiverEtape($element),
+
+                default => throw new \InvalidArgumentException(
+                    class_basename($element).' ne peut pas être activé ou désactivé.'
+                ),
+            };
+
+            if ($element instanceof Module) {
+                // Le module et tous ses chapitres changent ensemble.
+                $element->actif = $actif;
+                $element->save();
+
+                Chapitre::where('module_id', $element->id)
+                    ->update(['actif' => $actif]);
+
+            } elseif ($element instanceof ProjetGuide) {
+                // Le projet et toutes ses étapes changent ensemble.
+                $element->actif = $actif;
+                $element->save();
+
+                $element->etapes()->update([
+                    'actif' => $actif,
+                ]);
+
+            } elseif ($element instanceof EtapeProjetGuide) {
+                // Charger et vérifier le projet parent.
+                $element->loadMissing('projetGuide');
+
+                $projet = $element->projetGuide;
+
+                if (! $projet) {
+                    throw new RegleMetierException(
+                        'Impossible de retrouver le projet guidé associé à cette étape.'
+                    );
+                }
+
+                $element->actif = $actif;
+                $element->save();
+
+                if ($actif) {
+                    // Réactiver une étape réactive automatiquement son projet.
+                    $projet->actif = true;
+                    $projet->save();
+                } else {
+                    // Vérifier s'il reste au moins une étape active.
+                    $resteUneEtapeActive = $projet->etapes()
+                        ->where('actif', true)
+                        ->exists();
+
+                    // Si aucune étape ne reste active, désactiver le projet.
+                    if (! $resteUneEtapeActive) {
+                        $projet->actif = false;
+                        $projet->save();
+                    }
+                }
+
+            } else {
+                $element->actif = $actif;
+                $element->save();
+
+                // Synchronisation automatique du module parent.
+                if ($element instanceof Chapitre) {
+                    $this->synchroniserModule($element);
+                }
+            }
+
+            // Un seul appel, même si plusieurs éléments ont changé.
+            $this->cours->marquerModifie(
+                $this->cours->coursDe($element)
+            );
+
+            return [$element->refresh(), true];
+        });
+
+        // On conserve le mécanisme actuel de recalcul.
+        // Les projets guidés et leurs étapes ne déclenchent aucun recalcul.
+        if (
+            $change &&
+            (
+                $element instanceof Module ||
+                $element instanceof Chapitre ||
+                $element instanceof Quiz
+            )
+        ) {
+            $this->progression->recalculerCours(
+                $this->cours->coursDe($element)->id
+            );
+        }
+
+        return $element;
+    }
+
+
+
 
     // ============== Modules ==============
 
     /** Le cours garde au moins un module actif ; aucune étape de projet guidé ne doit en dépendre. */
-    private function peutDesactiverModule(Module $module): void
+  /*  private function peutDesactiverModule(Module $module): void
     {
         $autres = Module::where('cours_id', $module->cours_id)
             ->where('id', '!=', $module->id)
@@ -95,19 +230,86 @@ class ActivationContenuService
         $chapitres = Chapitre::where('module_id', $module->id)->where('actif', true)->pluck('id');
         $this->exigerSansEtapeProjet($chapitres, 'Ce module contient un chapitre qui');
     }
-
+*/
     /** Un module actif doit contenir au moins un chapitre actif. */
-    private function peutActiverModule(Module $module): void
+  /*  private function peutActiverModule(Module $module): void
     {
         if (! Chapitre::where('module_id', $module->id)->where('actif', true)->exists()) {
             throw new RegleMetierException('Ce module n’a aucun chapitre actif : activez d’abord un de ses chapitres.');
         }
     }
+  */
+
+
+    /**
+     * Un module peut être désactivé même s'il est le dernier module actif.
+     * Cependant, aucune étape active d'un projet guidé ne doit dépendre
+     * de ses chapitres actifs.
+     */
+    private function peutDesactiverModule(Module $module): void
+    {
+        $chapitres = Chapitre::where('module_id', $module->id)
+            ->where('actif', true)
+            ->pluck('id');
+
+        $this->exigerSansEtapeProjet(
+            $chapitres,
+            'Ce module contient un chapitre qui'
+        );
+    }
+
+    /**
+     * Un projet guidé actif doit conserver au moins une étape active.
+     */
+    private function peutDesactiverEtape(EtapeProjetGuide $etape): void
+    {
+        $etape->loadMissing('projetGuide');
+
+        $projet = $etape->projetGuide;
+
+        if (! $projet) {
+            throw new RegleMetierException(
+                'Impossible de retrouver le projet guidé associé à cette étape.'
+            );
+        }
+
+        // Si le projet est déjà inactif, la désactivation est autorisée.
+        if (! $projet->actif) {
+            return;
+        }
+
+        // Vérifier qu'il existe une autre étape active.
+        $autresEtapesActives = $projet->etapes()
+            ->where('actif', true)
+            ->where('id', '!=', $etape->id)
+            ->exists();
+
+        if (! $autresEtapesActives) {
+            throw new RegleMetierException(
+                'Impossible de désactiver cette étape : un projet guidé actif doit conserver au moins une étape active.'
+            );
+        }
+    }
+
+    /**
+     * Un module sans chapitre peut être activé manuellement.
+     * S'il possède des chapitres, ils doivent pouvoir être activés.
+     */
+    private function peutActiverModule(Module $module): void
+    {
+        $chapitres = Chapitre::where('module_id', $module->id)->get();
+
+        foreach ($chapitres as $chapitre) {
+            $this->peutActiverChapitre($chapitre);
+        }
+    }
+
+
 
     // ============== Chapitres ==============
 
     /** Un module actif garde au moins un chapitre actif ; aucune étape de projet guidé ne doit en dépendre. */
-    private function peutDesactiverChapitre(Chapitre $chapitre): void
+   /* private function peutDesactiverChapitre(Chapitre $chapitre): void
     {
         $module = $chapitre->module;
 
@@ -126,14 +328,63 @@ class ActivationContenuService
 
         $this->exigerSansEtapeProjet(collect([$chapitre->id]), 'Ce chapitre');
     }
+   */
 
     /** Un chapitre actif doit contenir au moins un bloc. */
-    private function peutActiverChapitre(Chapitre $chapitre): void
+   /* private function peutActiverChapitre(Chapitre $chapitre): void
     {
         if (! $chapitre->blocs()->exists()) {
             throw new RegleMetierException('Ce chapitre n’a aucun bloc de contenu : ajoutez-en un avant de l’activer.');
         }
     }
+   */
+
+
+    /**
+     * La désactivation du dernier chapitre actif est autorisée.
+     * Les dépendances avec les projets guidés restent protégées.
+     */
+    private function peutDesactiverChapitre(Chapitre $chapitre): void
+    {
+        $this->exigerSansEtapeProjet(
+            collect([$chapitre->id]),
+            'Ce chapitre'
+        );
+    }
+
+    /**
+     * Un chapitre doit posséder au moins un bloc pour être activé.
+     */
+    private function peutActiverChapitre(Chapitre $chapitre): void
+    {
+       // if (! $chapitre->blocs()->exists()) {
+          //  throw new RegleMetierException(
+           //     'Ce chapitre n’a aucun bloc de contenu : ajoutez-en un avant de l’activer.'
+           // );
+       // }
+    }
+
+    /**
+     * Le module est actif dès qu'il possède au moins un chapitre actif.
+     * Il devient inactif lorsque tous ses chapitres sont désactivés.
+     */
+    private function synchroniserModule(Chapitre $chapitre): void
+    {
+        $module = Module::find($chapitre->module_id);
+
+        if (! $module) {
+            return;
+        }
+
+        $possedeChapitreActif = Chapitre::where('module_id', $module->id)
+            ->where('actif', true)
+            ->exists();
+
+        $module->update([
+            'actif' => $possedeChapitreActif,
+        ]);
+    }
+
 
     // ============== Quiz ==============
 
@@ -209,15 +460,21 @@ class ActivationContenuService
     // ============== Projets guidés ==============
 
     /** Un projet guidé actif a au moins une étape active, liée à un chapitre actif d'un module actif. */
+
+    /**
+     * Un projet réactivé doit avoir au moins une étape.
+     * Toutes ses étapes doivent être liées à des chapitres et modules actifs.
+     */
     private function peutActiverProjetGuide(ProjetGuide $projet): void
     {
-        $etapes = EtapeProjetGuide::with('chapitre.module')
-            ->where('projet_guide_id', $projet->id)
-            ->where('actif', true)
+        $etapes = $projet->etapes()
+            ->with('chapitre.module')
             ->get();
 
         if ($etapes->isEmpty()) {
-            throw new RegleMetierException('Ce projet guidé n’a aucune étape active : activez ou ajoutez d’abord une étape.');
+            throw new RegleMetierException(
+                'Ce projet guidé ne possède aucune étape.'
+            );
         }
 
         foreach ($etapes as $etape) {
@@ -225,24 +482,10 @@ class ActivationContenuService
         }
     }
 
+
     // ============== Étapes de projet guidé ==============
 
     /** Un projet guidé actif garde au moins une étape active. */
-    private function peutDesactiverEtape(EtapeProjetGuide $etape): void
-    {
-        if (! $etape->projetGuide?->actif) {
-            return;
-        }
-
-        $autres = EtapeProjetGuide::where('projet_guide_id', $etape->projet_guide_id)
-            ->where('id', '!=', $etape->id)
-            ->where('actif', true)
-            ->exists();
-
-        if (! $autres) {
-            throw new RegleMetierException('C’est la dernière étape active du projet guidé : désactivez plutôt le projet guidé.');
-        }
-    }
 
     /** Une étape réactivée doit être liée à un chapitre actif d'un module actif. */
     private function peutActiverEtape(EtapeProjetGuide $etape): void

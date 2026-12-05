@@ -16,6 +16,7 @@ class EtapeResource extends JsonResource
             'consigne' => $this->consigne,
             'code_depart' => $this->code_depart,
             'tests_attendus' => $this->tests_attendus,
+            'actif' => $this->actif,
             'chapitre_id' => $this->chapitre_id,
         ];
     }

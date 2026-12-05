@@ -14,6 +14,7 @@ use App\Services\ProjetGuideService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Http\Request;
 
 /** Le projet guidé fait partie de la création du cours : mêmes droits que le cours. */
 class ProjetGuideController extends ContenuController
@@ -39,13 +40,18 @@ class ProjetGuideController extends ContenuController
         return new ProjetGuideResource($this->projets->modifier($projetGuide, $request->validated()));
     }
 
-    public function destroy(ProjetGuide $projetGuide): Response
+    public function destroy(ProjetGuide $projetGuide): JsonResponse
     {
         $this->autoriserSur($projetGuide);
 
-        $this->projets->supprimer($projetGuide);
+        $resultat = $this->projets->supprimer($projetGuide);
 
-        return response()->noContent();
+        return response()->json([
+            'message' => $resultat === 'supprime'
+                ? 'Projet guidé supprimé avec succès.'
+                : 'Projet guidé désactivé avec succès.',
+            'action' => $resultat,
+        ]);
     }
 
     public function storeEtape(EtapeRequest $request, ProjetGuide $projetGuide): JsonResponse
@@ -71,5 +77,26 @@ class ProjetGuideController extends ContenuController
         $this->projets->retirerEtape($etape);
 
         return response()->noContent();
+    }
+    public function reordonnerEtapes(
+        Request $request,
+        ProjetGuide $projetGuide
+    ): JsonResponse {
+        $this->autoriserSur($projetGuide);
+
+        $donnees = $request->validate([
+            'etapes' => ['required', 'array', 'min:1'],
+            'etapes.*.id' => ['required', 'integer', 'distinct'],
+            'etapes.*.ordre' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $this->projets->reordonnerEtapes(
+            $projetGuide,
+            $donnees['etapes']
+        );
+
+        return response()->json([
+            'message' => 'Les étapes ont été réorganisées avec succès.',
+        ]);
     }
 }

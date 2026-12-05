@@ -119,20 +119,43 @@ class AccesService
     }
 
     /** En essai, seuls les `limiteChapitresEssai` premiers chapitres actifs de chaque cours sont ouverts (règle 6). */
-    public function exigerChapitreAccessible(Abonnement $abonnement, Chapitre $chapitre, Cours $cours): void
-    {
+
+    /**
+     * En essai, seuls les premiers chapitres actifs sont accessibles.
+     * Un chapitre déjà commencé reste accessible même s'il est désactivé ensuite.
+     */
+    public function exigerChapitreAccessible(
+        Abonnement $abonnement,
+        Chapitre $chapitre,
+        Cours $cours,
+        bool $dejaOuvert = false
+    ): void {
         $limite = $this->limiteEssai($abonnement);
 
+        // Pas de limite d'essai.
         if ($limite === null) {
             return;
         }
 
-        $rang = $this->chapitreIdsActifs($cours->id)->values()->search($chapitre->id);
+        // L'apprenant avait déjà commencé ce chapitre :
+        // il conserve son accès historique.
+        if ($dejaOuvert) {
+            return;
+        }
+
+        // Vérifier le rang parmi les chapitres actuellement actifs.
+        $rang = $this->chapitreIdsActifs($cours->id)
+            ->values()
+            ->search($chapitre->id);
 
         if ($rang === false || $rang >= $limite) {
-            throw new RegleMetierException('Ce chapitre n’est pas inclus dans votre essai gratuit.', 403);
+            throw new RegleMetierException(
+                'Ce chapitre n’est pas inclus dans votre essai gratuit.',
+                403
+            );
         }
     }
+
 
     /**
      * Un cours est-il lisible par un apprenant déjà inscrit, selon son statut ?

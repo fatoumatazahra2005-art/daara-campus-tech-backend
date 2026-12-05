@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\Encadreur;
 
 use App\Models\Chapitre;
+use App\Models\EtapeProjetGuide;
 use App\Models\Module;
+use App\Models\ProjetGuide;
 use App\Models\Proposition;
 use App\Models\Question;
 use App\Models\Quiz;
@@ -34,6 +36,25 @@ class ActivationContenuController extends ContenuController
 
     public function activerProposition(Proposition $proposition): JsonResponse { return $this->changer($proposition, true); }
     public function desactiverProposition(Proposition $proposition): JsonResponse { return $this->changer($proposition, false); }
+    public function activerProjetGuide(ProjetGuide $projetGuide): JsonResponse
+    {
+        return $this->changer($projetGuide, true);
+    }
+
+    public function desactiverProjetGuide(ProjetGuide $projetGuide): JsonResponse
+    {
+        return $this->changer($projetGuide, false);
+    }
+
+    public function activerEtapeProjetGuide(EtapeProjetGuide $etape): JsonResponse
+    {
+        return $this->changer($etape, true);
+    }
+
+    public function desactiverEtapeProjetGuide(EtapeProjetGuide $etape): JsonResponse
+    {
+        return $this->changer($etape, false);
+    }
 
     private function changer(Model $element, bool $actif): JsonResponse
     {

@@ -46,9 +46,7 @@ class ProgressionService
     {
         $chapitre->loadMissing('module.cours.statut');
 
-        if (! $chapitre->actif || ! $chapitre->module?->actif) {
-            throw new RegleMetierException('Chapitre introuvable.', 404);
-        }
+
 
         $cours = $chapitre->module->cours;
 
@@ -66,7 +64,25 @@ class ProgressionService
             throw new RegleMetierException('Reprenez ce cours pour continuer à le suivre.', 422);
         }
 
-        $this->acces->exigerChapitreAccessible($abonnement, $chapitre, $cours);
+        $progressionExiste = ProgressionChapitre::where(
+            'inscription_cours_id',
+            $inscription->id
+        )
+            ->where('chapitre_id', $chapitre->id)
+            ->exists();
+        if (
+            (! $chapitre->actif || ! $chapitre->module?->actif)
+            && ! $progressionExiste
+        ) {
+            throw new RegleMetierException('Chapitre introuvable.', 404);
+        }
+
+        $this->acces->exigerChapitreAccessible(
+            $abonnement,
+            $chapitre,
+            $cours,
+            $progressionExiste
+        );
 
         return [
             'apprenant' => Apprenant::findOrFail($utilisateur->id),
@@ -80,9 +96,10 @@ class ProgressionService
      * Plan du cours : modules et chapitres actifs, étapes des projets guidés,
      * chapitres terminés, verrous (pas d'abonnement, ou au-delà de l'essai) et quiz actifs.
      */
+
     public function structure(Utilisateur $utilisateur, Cours $cours): array
     {
-        // 1. Vérifier que le cours est accessible (publié, ou lisible pour un inscrit).
+        // 1. Vérifier que le cours est accessible.
         $this->acces->exigerCoursAccessible($utilisateur->id, $cours);
 
         // 2. Abonnement qui donne accès aujourd'hui ?
@@ -115,52 +132,133 @@ class ProgressionService
         // 6. Rang du chapitre dans le cours (limite de l'essai).
         $rang = 0;
 
-        // 7. Modules, chapitres, quiz et étapes des projets (actifs seulement).
+        // 7. Modules et chapitres visibles pour cet apprenant.
         $modules = Module::where('cours_id', $cours->id)
-            ->where('actif', true)
+            ->where(function ($q) use ($ouverts) {
+                $q->where('actif', true);
+
+                // Un module désactivé reste visible s'il contient
+                // au moins un chapitre déjà commencé par cet apprenant.
+                if (! empty($ouverts)) {
+                    $q->orWhereHas('chapitres', fn ($c) =>
+                    $c->whereIn('id', $ouverts)
+                    );
+                }
+            })
             ->orderBy('ordre')
             ->with([
-                'chapitres' => fn ($q) => $q->where('actif', true)->orderBy('ordre'),
+                'chapitres' => fn ($q) => $q
+                    ->where(function ($c) use ($ouverts) {
+                        $c->where('actif', true);
+
+                        // Un chapitre désactivé reste visible
+                        // uniquement s'il a déjà été ouvert.
+                        if (! empty($ouverts)) {
+                            $c->orWhereIn('id', $ouverts);
+                        }
+                    })
+                    ->orderBy('ordre'),
+
                 'chapitres.quiz' => fn ($q) => $q->where('actif', true),
                 'chapitres.quiz.mode',
+
                 'chapitres.etapesProjetGuide' => function ($q) use ($inscription) {
-                    $q->orderBy('ordre')->with([
-                        'projetGuide:id,titre',
-                        'progressions' => fn ($p) => $inscription
-                            ? $p->where('inscription_cours_id', $inscription->id)
-                            : $p->whereRaw('1 = 0'),
-                    ]);
+                    $q->where(function ($query) use ($inscription) {
+
+                        // Étapes actives appartenant à un projet actif.
+                        $query->where(function ($active) {
+                            $active->where('actif', true)
+                                ->whereHas('projetGuide', fn ($p) =>
+                                $p->where('actif', true)
+                                );
+                        });
+
+                        // Étapes déjà commencées par cet apprenant.
+                        if ($inscription) {
+                            $query->orWhereHas('progressions', fn ($p) =>
+                            $p->where('inscription_cours_id', $inscription->id)
+                            );
+                        }
+                    })
+                        ->orderBy('ordre')
+                        ->with([
+                            'projetGuide:id,titre,actif',
+                            'progressions' => fn ($p) => $inscription
+                                ? $p->where('inscription_cours_id', $inscription->id)
+                                : $p->whereRaw('1 = 0'),
+                        ]);
                 },
             ])
             ->get()
-            ->map(function (Module $module) use (&$rang, $acces, $limite, $termines, $ouverts) {
+
+            ->map(function (Module $module) use (
+                &$rang,
+                $acces,
+                $limite,
+                $termines,
+                $ouverts
+
+            ) {
+                $moduleActif = $module->actif;
+
                 return [
                     'id' => $module->id,
                     'titre' => $module->titre,
                     'description' => $module->description,
                     'ordre' => $module->ordre,
+                    'actif' => $moduleActif,
 
                     'chapitres' => $module->chapitres
-                        ->map(function (Chapitre $c) use (&$rang, $acces, $limite, $termines, $ouverts) {
-                            // Verrou (règle 7) : sans abonnement qui donne accès, tout chapitre est verrouillé,
-                            // même déjà lu ; pendant l'essai, au-delà de la limite de chapitres (règle 6).
-                            $verrouille = ! $acces || ($limite !== null && $rang >= $limite);
+                        ->map(function (Chapitre $c) use (
+                            &$rang,
+                            $acces,
+                            $limite,
+                            $termines,
+                            $ouverts,
+                            $moduleActif
+                        ) {
+                            // Le chapitre est réellement actif uniquement
+                            // si son chapitre et son module sont actifs.
+                            $chapitreActif = $c->actif && $moduleActif;
 
-                            $rang++;
+                            // Un chapitre désactivé déjà commencé
+                            // reste consultable en lecture seule.
+                            $lectureSeule = ! $chapitreActif;
+
+                            // Sans abonnement, tout chapitre est verrouillé.
+                            // La limite d'essai concerne uniquement les chapitres actifs.
+                            $verrouille = ! $acces
+                                || ($chapitreActif && $limite !== null && $rang >= $limite);
+
+                            // Seuls les chapitres actifs comptent dans le rang de l'essai.
+                            if ($chapitreActif) {
+                                $rang++;
+                            }
 
                             $etapes = $c->etapesProjetGuide
-                                ->map(fn ($e) => [
-                                    'id' => $e->id,
-                                    'ordre' => $e->ordre,
-                                    'consigne' => $e->consigne,
-                                    'code_depart' => $e->code_depart,
-                                    'tests_attendus' => $e->tests_attendus,
-                                    'projet_guide' => [
-                                        'id' => $e->projetGuide?->id,
-                                        'titre' => $e->projetGuide?->titre,
-                                    ],
-                                    'terminee' => $e->progressions->contains(fn ($p) => $p->est_terminee),
-                                ])
+                                ->map(function ($e) {
+                                    $etapeActive = $e->actif && $e->projetGuide?->actif;
+
+                                    return [
+                                        'id' => $e->id,
+                                        'ordre' => $e->ordre,
+                                        'consigne' => $e->consigne,
+                                        'code_depart' => $e->code_depart,
+                                        'tests_attendus' => $e->tests_attendus,
+
+                                        'projet_guide' => [
+                                            'id' => $e->projetGuide?->id,
+                                            'titre' => $e->projetGuide?->titre,
+                                        ],
+
+                                        'actif' => (bool) $etapeActive,
+                                        'lecture_seule' => ! $etapeActive,
+
+                                        'terminee' => $e->progressions->contains(
+                                            fn ($p) => $p->est_terminee
+                                        ),
+                                    ];
+                                })
                                 ->values();
 
                             return [
@@ -168,6 +266,8 @@ class ProgressionService
                                 'titre' => $c->titre,
                                 'objectif' => $c->objectif,
                                 'ordre' => $c->ordre,
+                                'actif' => $chapitreActif,
+                                'lecture_seule' => $lectureSeule,
                                 'duree_estimee' => $c->duree_estimee,
                                 'xp_recompense' => $c->xp_recompense,
                                 'termine' => in_array($c->id, $termines, true),
@@ -175,7 +275,9 @@ class ProgressionService
                                 'verrouille' => $verrouille,
                                 'etapes_projet_guide' => $etapes->all(),
                                 'nombre_etapes' => $etapes->count(),
-                                'nombre_etapes_terminees' => $etapes->where('terminee', true)->count(),
+                                'nombre_etapes_terminees' => $etapes
+                                    ->where('terminee', true)
+                                    ->count(),
                                 'quiz' => $c->quiz ? [
                                     'id' => $c->quiz->id,
                                     'titre' => $c->quiz->titre,
@@ -199,16 +301,23 @@ class ProgressionService
             'cours' => $cours,
             'inscription' => $inscription,
             'acces' => (bool) $acces,
-            // Pourquoi le contenu est verrouillé, pour que l'application affiche le bon message.
+
+            // Pourquoi le contenu est verrouillé.
             'raison_verrou' => $acces ? null : $this->raisonVerrou($abonnement),
-            // Conservé pour compatibilité : il n'y a plus de lecture sans abonnement (règle 7).
+
+            // Conservé pour compatibilité avec l'application.
             'lecture_historique_seule' => false,
+
             'essai' => $limite !== null,
-            // Cours déjà publié en cours de revalidation : visible par ses inscrits seulement (règle 1).
-            'mise_a_jour_en_cours' => $cours->statut?->value !== 'PUBLIE' && $cours->date_publication !== null,
+
+            // Cours déjà publié en cours de revalidation.
+            'mise_a_jour_en_cours' => $cours->statut?->value !== 'PUBLIE'
+                && $cours->date_publication !== null,
+
             'modules' => $modules,
         ];
     }
+
 
     /** Ouvre un chapitre : crée la progression (premier accès) et retourne le chapitre avec ses blocs. */
     public function ouvrirChapitre(Utilisateur $utilisateur, Chapitre $chapitre): array
@@ -217,6 +326,7 @@ class ProgressionService
         // contexte() vérifie le cours, l'abonnement, l'inscription et la limite de l'essai.
         $ctx = $this->contexte($utilisateur, $chapitre);
         $inscription = $ctx['inscription'];
+        $lectureSeule = ! $chapitre->actif || ! $chapitre->module?->actif;
 
         // Créer la progression au premier accès.
         $progression = ProgressionChapitre::firstOrCreate(
@@ -239,31 +349,60 @@ class ProgressionService
             'quiz' => fn ($q) => $q->where('actif', true),
             'quiz.mode',
             'etapesProjetGuide' => fn ($q) => $q
+                ->where(function ($query) use ($inscription) {
+
+                    // Étapes actives appartenant à un projet actif.
+                    $query->where(function ($active) {
+                        $active->where('actif', true)
+                            ->whereHas('projetGuide', fn ($p) => $p->where('actif', true));
+                    })
+
+                        // OU étapes déjà commencées par cet apprenant.
+                        ->orWhereHas('progressions', fn ($p) =>
+                        $p->where('inscription_cours_id', $inscription->id)
+                        );
+                })
                 ->orderBy('ordre')
                 ->with([
-                    'projetGuide:id,titre',
-                    'progressions' => fn ($p) => $p->where('inscription_cours_id', $inscription->id),
+                    'projetGuide:id,titre,actif',
+                    'progressions' => fn ($p) =>
+                    $p->where('inscription_cours_id', $inscription->id),
                 ]),
         ]);
 
-        $etapes = $chapitre->etapesProjetGuide->map(fn ($etape) => [
-            'id' => $etape->id,
-            'ordre' => $etape->ordre,
-            'consigne' => $etape->consigne,
-            'code_depart' => $etape->code_depart,
-            'tests_attendus' => $etape->tests_attendus,
-            'projet_guide' => [
-                'id' => $etape->projetGuide?->id,
-                'titre' => $etape->projetGuide?->titre,
-            ],
-            'terminee' => $etape->progressions->contains(fn ($p) => $p->est_terminee),
-        ])->values();
+        $etapes = $chapitre->etapesProjetGuide
+            ->map(function ($etape) {
+
+                // Une étape est active seulement si elle-même
+                // et son projet sont actifs.
+                $etapeActive = $etape->actif && $etape->projetGuide?->actif;
+
+                return [
+                    'id' => $etape->id,
+                    'ordre' => $etape->ordre,
+                    'consigne' => $etape->consigne,
+                    'code_depart' => $etape->code_depart,
+                    'tests_attendus' => $etape->tests_attendus,
+
+                    'projet_guide' => [
+                        'id' => $etape->projetGuide?->id,
+                        'titre' => $etape->projetGuide?->titre,
+                    ],
+
+                    'actif' => (bool) $etapeActive,
+                    'lecture_seule' => ! $etapeActive,
+
+                    'terminee' => $etape->progressions
+                        ->contains(fn ($p) => $p->est_terminee),
+                ];
+            })
+            ->values();
 
         return [
             'chapitre' => $chapitre,
             'progression' => $progression,
             // Conservé pour compatibilité : un chapitre ouvert l'est toujours avec un abonnement (règle 7).
-            'lecture_seule' => false,
+            'lecture_seule' =>  $lectureSeule,
             'etapes_projet_guide' => $etapes,
             'nombre_etapes' => $etapes->count(),
             'nombre_etapes_terminees' => $etapes->where('terminee', true)->count(),
@@ -281,6 +420,13 @@ class ProgressionService
         return DB::transaction(function () use ($utilisateur, $chapitre) {
             $ctx = $this->contexte($utilisateur, $chapitre);
             $inscription = $ctx['inscription'];
+
+            if (! $chapitre->actif || ! $chapitre->module?->actif) {
+                throw new RegleMetierException(
+                    'Ce chapitre est désactivé. Vous pouvez le consulter, mais vous ne pouvez pas le terminer.',
+                    403
+                );
+            }
 
             // 1. Étapes du projet guidé.
             if (! $this->toutesEtapesTerminees($inscription, $chapitre)) {
@@ -480,9 +626,20 @@ class ProgressionService
     }
 
     /** Vérifie que toutes les étapes du projet guidé du chapitre sont terminées. */
-    public function toutesEtapesTerminees(InscriptionCours $inscription, Chapitre $chapitre): bool
-    {
+    public function toutesEtapesTerminees(
+        InscriptionCours $inscription,
+        Chapitre $chapitre
+    ): bool {
         return ! $chapitre->etapesProjetGuide()
+            // Ignorer les étapes désactivées.
+            ->where('actif', true)
+
+            // Ignorer les étapes des projets désactivés.
+            ->whereHas('projetGuide', function ($query) {
+                $query->where('actif', true);
+            })
+
+            // Vérifier que toutes les étapes actives sont terminées.
             ->whereDoesntHave('progressions', function ($query) use ($inscription) {
                 $query->where('inscription_cours_id', $inscription->id)
                     ->where('est_terminee', true);

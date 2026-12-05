@@ -517,6 +517,10 @@ Route::prefix('v1')->group(function () {
                     ProjetGuideController::class,
                     'destroyEtape'
                 ]);
+                Route::patch(
+                    'projets-guides/{projetGuide}/etapes/reordonner',
+                    [ProjetGuideController::class, 'reordonnerEtapes']
+                );
 
                 // Activation / désactivation du contenu (suppression logique)
                 Route::patch('modules/{module}/activer', [ActivationContenuController::class, 'activerModule']);
@@ -529,6 +533,26 @@ Route::prefix('v1')->group(function () {
                 Route::patch('questions/{question}/desactiver', [ActivationContenuController::class, 'desactiverQuestion']);
                 Route::patch('propositions/{proposition}/activer', [ActivationContenuController::class, 'activerProposition']);
                 Route::patch('propositions/{proposition}/desactiver', [ActivationContenuController::class, 'desactiverProposition']);
+                // Projets guidés et étapes : activation / désactivation
+                Route::patch(
+                    'projets-guides/{projetGuide}/activer',
+                    [ActivationContenuController::class, 'activerProjetGuide']
+                );
+
+                Route::patch(
+                    'projets-guides/{projetGuide}/desactiver',
+                    [ActivationContenuController::class, 'desactiverProjetGuide']
+                );
+
+                Route::patch(
+                    'etapes/{etape}/activer',
+                    [ActivationContenuController::class, 'activerEtapeProjetGuide']
+                );
+
+                Route::patch(
+                    'etapes/{etape}/desactiver',
+                    [ActivationContenuController::class, 'desactiverEtapeProjetGuide']
+                );
 
 
                 // Correction des rendus de projet (RG35)

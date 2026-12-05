@@ -17,6 +17,7 @@ class EtapeProjetGuide extends Model
         'code_depart',
         'tests_attendus',
         'projet_guide_id',
+        'actif',
         'chapitre_id',
     ];
 

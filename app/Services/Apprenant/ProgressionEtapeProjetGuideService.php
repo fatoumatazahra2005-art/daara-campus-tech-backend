@@ -5,6 +5,7 @@ namespace App\Services\Apprenant;
 use App\Exceptions\RegleMetierException;
 use App\Models\EtapeProjetGuide;
 use App\Models\InscriptionCours;
+use App\Models\ProgressionChapitre;
 use App\Models\ProgressionEtapeProjetGuide;
 use App\Models\Utilisateur;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,40 @@ class ProgressionEtapeProjetGuideService
 
             // 5. Vérifier l'abonnement.
             $this->acces->exigerAbonnementActif($utilisateur->id);
+
+// 6. Vérifier que l'étape et son projet sont actifs.
+            if (! $etape->actif || ! $etape->projetGuide->actif) {
+                throw new RegleMetierException(
+                    'Cette étape ou son projet est désactivé.',
+                    403
+                );
+            }
+
+// 7. Vérifier que le chapitre et son module sont actifs.
+            if (! $etape->chapitre->actif || ! $etape->chapitre->module->actif) {
+                throw new RegleMetierException(
+                    'Ce chapitre n’est plus accessible en modification.',
+                    403
+                );
+            }
+
+// 8. Vérifier que l'apprenant a déjà ouvert ce chapitre
+// dans son inscription actuelle.
+            $chapitreOuvert = ProgressionChapitre::where(
+                'inscription_cours_id',
+                $inscription->id
+            )
+                ->where('chapitre_id', $etape->chapitre_id)
+                ->exists();
+
+            if (! $chapitreOuvert) {
+                throw new RegleMetierException(
+                    'Vous devez d’abord ouvrir ce chapitre.',
+                    403
+                );
+            }
+
+// 9. Rechercher ou créer la progression de l'étape.
 
             // 6. Rechercher ou créer la progression de l'étape.
             $progression = ProgressionEtapeProjetGuide::firstOrCreate(

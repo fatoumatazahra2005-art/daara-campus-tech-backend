@@ -15,6 +15,7 @@ class ProjetGuideResource extends JsonResource
             'titre' => $this->titre,
             'description' => $this->description,
             'image_resultat' => $this->image_resultat,
+            'actif' => $this->actif,
             'etapes' => EtapeResource::collection($this->whenLoaded('etapes')),
         ];
     }

@@ -174,4 +174,126 @@ class ProjetGuideService
             throw new RegleMetierException('Le chapitre choisi n\'appartient pas à ce cours.');
         }
     }
+    /**
+     * Réorganiser toutes les étapes d'un projet guidé.
+     *
+     * Les étapes actives et inactives sont conservées.
+     * Seul leur ordre est modifié.
+     *
+     * @param array<int, array{id: int, ordre: int}> $donnees
+     */
+    public function reordonnerEtapes(
+        ProjetGuide $projet,
+        array $donnees
+    ): void {
+        DB::transaction(function () use ($projet, $donnees) {
+
+            // Verrouiller le projet pendant la réorganisation.
+            $projetVerrouille = ProjetGuide::query()
+                ->whereKey($projet->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Récupérer toutes les étapes, actives et inactives.
+            $etapesExistantes = EtapeProjetGuide::query()
+                ->where('projet_guide_id', $projetVerrouille->id)
+                ->lockForUpdate()
+                ->get();
+
+            $nombreEtapes = $etapesExistantes->count();
+
+            // Toutes les étapes doivent être envoyées.
+            if (count($donnees) !== $nombreEtapes) {
+                throw new RegleMetierException(
+                    'La réorganisation doit contenir toutes les étapes du projet.'
+                );
+            }
+
+            $idsEnvoyes = array_map(
+                fn ($item) => (int) $item['id'],
+                $donnees
+            );
+
+            $idsExistants = $etapesExistantes
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            sort($idsEnvoyes);
+            sort($idsExistants);
+
+            // Vérifier que toutes les étapes appartiennent à ce projet.
+            if ($idsEnvoyes !== $idsExistants) {
+                throw new RegleMetierException(
+                    'Certaines étapes sont inconnues ou n’appartiennent pas à ce projet.'
+                );
+            }
+
+            $ordres = array_map(
+                fn ($item) => (int) $item['ordre'],
+                $donnees
+            );
+
+            sort($ordres);
+
+            // Les ordres doivent être exactement 1, 2, 3... N.
+            if ($ordres !== range(1, $nombreEtapes)) {
+                throw new RegleMetierException(
+                    'Les ordres doivent être uniques et consécutifs, de 1 à '
+                    . $nombreEtapes . '.'
+                );
+            }
+
+            // Vérifier si un changement est réellement nécessaire.
+            $ordreActuel = $etapesExistantes
+                ->pluck('ordre', 'id')
+                ->map(fn ($ordre) => (int) $ordre)
+                ->all();
+
+            $modifie = false;
+
+            foreach ($donnees as $item) {
+                if (
+                    ($ordreActuel[(int) $item['id']] ?? null)
+                    !== (int) $item['ordre']
+                ) {
+                    $modifie = true;
+                    break;
+                }
+            }
+
+            if (! $modifie) {
+                return;
+            }
+
+            /*
+             * Utiliser temporairement des ordres supérieurs
+             * pour éviter les collisions si une contrainte
+             * d'unicité existe sur projet_guide_id + ordre.
+             */
+            $decalage = max(
+                    (int) $etapesExistantes->max('ordre'),
+                    $nombreEtapes
+                ) + $nombreEtapes + 1;
+
+            foreach ($etapesExistantes as $index => $etape) {
+                $etape->update([
+                    'ordre' => $decalage + $index,
+                ]);
+            }
+
+            // Appliquer les nouveaux ordres.
+            foreach ($donnees as $item) {
+                EtapeProjetGuide::query()
+                    ->where('projet_guide_id', $projetVerrouille->id)
+                    ->whereKey((int) $item['id'])
+                    ->update([
+                        'ordre' => (int) $item['ordre'],
+                    ]);
+            }
+
+            // Le cours doit repasser en validation si nécessaire.
+            $this->cours->marquerModifie($projetVerrouille->cours);
+        });
+    }
 }

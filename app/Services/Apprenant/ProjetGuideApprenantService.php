@@ -32,27 +32,93 @@ class ProjetGuideApprenantService
         $limite = $this->acces->limiteEssai($abonnement);
         $titres = Chapitre::whereIn('id', $rangs->keys())->pluck('titre', 'id');
 
-        return $cours->projetsGuides()->with(['etapes' => fn ($q) => $q->orderBy('ordre')])->orderBy('id')->get()
-            ->map(fn ($projet) => [
-                'id' => $projet->id,
-                'titre' => $projet->titre,
-                'description' => $projet->description,
-                'image_resultat' => $projet->image_resultat,
-                'etapes' => $projet->etapes->map(function ($e) use ($rangs, $limite, $termines, $titres) {
-                    $rang = $rangs->get((int) $e->chapitre_id);
+        return $cours->projetsGuides()
+            ->where(function ($query) use ($inscription) {
 
-                    return [
-                        'id' => $e->id,
-                        'ordre' => (int) $e->ordre,
-                        'consigne' => $e->consigne,
-                        'code_depart' => $e->code_depart,
-                        'tests_attendus' => $e->tests_attendus,
-                        'chapitre' => ['id' => $e->chapitre_id, 'titre' => $titres->get($e->chapitre_id)],
-                        'chapitre_termine' => in_array((int) $e->chapitre_id, $termines, true),
-                        // pendant l'essai, une étape liée à un chapitre hors limite reste verrouillée
-                        'verrouille' => $limite !== null && ($rang === null || $rang >= $limite),
-                    ];
-                })->values()->all(),
-            ])->values()->all();
+                // Projets actifs.
+                $query->where('actif', true)
+
+                    // OU projets contenant une étape déjà commencée
+                    // par cet apprenant.
+                    ->orWhereHas('etapes.progressions', fn ($p) =>
+                    $p->where('inscription_cours_id', $inscription->id)
+                    );
+            })
+            ->with([
+                'etapes' => fn ($q) => $q
+                    ->where(function ($query) use ($inscription) {
+
+                        // Étapes actives appartenant à un projet actif.
+                        $query->where(function ($active) {
+                            $active->where('actif', true)
+                                ->whereHas('projetGuide', fn ($p) =>
+                                $p->where('actif', true)
+                                );
+                        })
+
+                            // OU étapes déjà commencées par cet apprenant.
+                            ->orWhereHas('progressions', fn ($p) =>
+                            $p->where('inscription_cours_id', $inscription->id)
+                            );
+                    })
+                    ->orderBy('ordre')
+                    ->with([
+                        'projetGuide:id,actif',
+                        'progressions' => fn ($p) =>
+                        $p->where('inscription_cours_id', $inscription->id),
+                    ]),
+            ])
+            ->orderBy('id')
+            ->get()
+            ->map(function ($projet) use ($rangs, $limite, $termines, $titres) {
+
+                return [
+                    'id' => $projet->id,
+                    'titre' => $projet->titre,
+                    'description' => $projet->description,
+                    'image_resultat' => $projet->image_resultat,
+                    'actif' => (bool) $projet->actif,
+
+                    'etapes' => $projet->etapes
+                        ->map(function ($e) use ($rangs, $limite, $termines, $titres, $projet) {
+
+                            $rang = $rangs->get((int) $e->chapitre_id);
+
+                            $etapeActive = $e->actif && $projet->actif;
+                            $dejaCommencee = $e->progressions->isNotEmpty();
+
+                            return [
+                                'id' => $e->id,
+                                'ordre' => (int) $e->ordre,
+                                'consigne' => $e->consigne,
+                                'code_depart' => $e->code_depart,
+                                'tests_attendus' => $e->tests_attendus,
+
+                                'chapitre' => [
+                                    'id' => $e->chapitre_id,
+                                    'titre' => $titres->get($e->chapitre_id),
+                                ],
+
+                                'chapitre_termine' => in_array(
+                                    (int) $e->chapitre_id,
+                                    $termines,
+                                    true
+                                ),
+
+                                'actif' => (bool) $etapeActive,
+                                'lecture_seule' => ! $etapeActive,
+
+                                // Pendant l'essai, une étape liée à un chapitre hors limite reste verrouillée.
+                                'verrouille' => ! $dejaCommencee
+                                    && $limite !== null
+                                    && ($rang === null || $rang >= $limite),
+                            ];
+                        })
+                        ->values()
+                        ->all(),
+                ];
+            })
+            ->values()
+            ->all();
     }
 }

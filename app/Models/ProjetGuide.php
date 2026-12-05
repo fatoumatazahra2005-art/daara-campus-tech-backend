@@ -15,6 +15,7 @@ class ProjetGuide extends Model
         'titre',
         'description',
         'image_resultat',
+        'actif',
         'cours_id',
     ];
 
