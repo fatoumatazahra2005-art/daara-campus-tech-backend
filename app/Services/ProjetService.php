@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\RegleMetierException;
 use App\Models\Parcours;
+use App\Services\Apprenant\ParcoursSuiviService;
 use App\Models\Projet;
 use Illuminate\Support\Facades\DB;
 
@@ -23,6 +24,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ProjetService
 {
+    public function __construct(
+        private ParcoursSuiviService $parcoursSuivi
+    ) {
+    }
     /**
      * Lister les projets : ?recherche=…&parcours_id=…&actif=0|1
      */
@@ -179,17 +184,18 @@ class ProjetService
      *
      * Aucun recalcul des inscriptions existantes.
      */
+
     public function desactiver(int $id): Projet
     {
-        DB::transaction(function () use ($id) {
+        $parcoursId = DB::transaction(function () use ($id) {
 
             $projet = $this->trouverVerrouille($id);
             $parcours = $projet->parcours;
 
             $this->exigerParcoursModifiable($parcours);
 
-            if (!$projet->actif) {
-                return;
+            if (! $projet->actif) {
+                return null;
             }
 
             $this->exigerAutreProjetActif(
@@ -199,10 +205,17 @@ class ProjetService
             );
 
             $projet->update(['actif' => false]);
+
+            return $parcours->id;
         });
+
+        if ($parcoursId !== null) {
+            $this->parcoursSuivi->recalculerParcours($parcoursId);
+        }
 
         return $this->consulter($id);
     }
+
 
     /**
      * Réactiver un projet.
@@ -213,21 +226,33 @@ class ProjetService
      *
      * Aucun recalcul des inscriptions existantes.
      */
+
     public function activer(int $id): Projet
     {
-        DB::transaction(function () use ($id) {
+        $parcoursId = DB::transaction(function () use ($id) {
 
             $projet = $this->trouverVerrouille($id);
+            $parcours = $projet->parcours;
 
-            $this->exigerParcoursModifiable($projet->parcours);
+            $this->exigerParcoursModifiable($parcours);
 
-            if (!$projet->actif) {
-                $projet->update(['actif' => true]);
+            if ($projet->actif) {
+                return null;
             }
+
+            $projet->update(['actif' => true]);
+
+            return $parcours->id;
         });
+
+        // Recalculer les inscriptions après l'activation.
+        if ($parcoursId !== null) {
+            $this->parcoursSuivi->recalculerParcours($parcoursId);
+        }
 
         return $this->consulter($id);
     }
+
 
     // ============================================================
     // Outils internes
