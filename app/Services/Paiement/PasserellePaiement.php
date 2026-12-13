@@ -5,7 +5,7 @@ namespace App\Services\Paiement;
 use App\Models\Paiement;
 
 /**
- * Contrat avec l'opérateur (Wave, Orange Money, Free Money, carte).
+ * Contrat avec l'opérateur (Wave, Orange Money, Free Money).
  * Le mobile money ne permet pas de prélèvement sans action du client : demander() envoie la demande
  * de paiement sur le téléphone (numeroPayeur) ; la confirmation arrive plus tard par callback.
  */

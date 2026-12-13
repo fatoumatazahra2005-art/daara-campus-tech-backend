@@ -27,6 +27,11 @@ class ProjetGuideService
     public function creer(Cours $cours, array $donnees): ProjetGuide
     {
         return DB::transaction(function () use ($cours, $donnees) {
+
+            // 1. Récupérer les étapes envoyées avec le projet.
+            $etapes = $donnees['etapes'];
+
+            // 2. Créer le projet guidé.
             $projet = ProjetGuide::create([
                 'titre' => $donnees['titre'],
                 'description' => $donnees['description'] ?? null,
@@ -34,9 +39,30 @@ class ProjetGuideService
                 'cours_id' => $cours->id,
             ]);
 
+            // 3. Créer chaque étape.
+            foreach ($etapes as $index => $donneesEtape) {
+
+                // Vérifier que le chapitre appartient bien au cours.
+                $this->exigerChapitreDuCours(
+                    $cours,
+                    (int) $donneesEtape['chapitre_id']
+                );
+
+                EtapeProjetGuide::create([
+                    'consigne' => $donneesEtape['consigne'],
+                    'code_depart' => $donneesEtape['code_depart'] ?? null,
+                    'tests_attendus' => $donneesEtape['tests_attendus'] ?? null,
+                    'ordre' => $index + 1,
+                    'projet_guide_id' => $projet->id,
+                    'chapitre_id' => $donneesEtape['chapitre_id'],
+                ]);
+            }
+
+            // 4. Marquer le cours comme modifié.
             $this->cours->marquerModifie($cours);
 
-            return $projet->refresh();
+            // 5. Retourner le projet avec ses étapes.
+            return $projet->refresh()->load('etapes');
         });
     }
 

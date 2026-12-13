@@ -224,12 +224,28 @@ class PaiementService
         ]);
     }
 
+
     private function methodeId(string $methode): int
     {
-        $id = CodeList::where('type', 'MethodePaiement')->where('value', $methode)->where('active', true)->value('id');
+        // Seuls les moyens Mobile Money sont autorisés.
+        if (! in_array($methode, self::MOBILE_MONEY, true)) {
+            throw new RegleMetierException(
+                'Moyen de paiement non autorisé. Utilisez Wave, Orange Money ou Free Money.',
+                422
+            );
+        }
 
-        return $id ?? throw new RegleMetierException('Moyen de paiement inconnu ou indisponible.', 422);
+        $id = CodeList::where('type', 'MethodePaiement')
+            ->where('value', $methode)
+            ->where('active', true)
+            ->value('id');
+
+        return $id ?? throw new RegleMetierException(
+            'Moyen de paiement inconnu ou indisponible.',
+            422
+        );
     }
+
 
     /**
      * Règle 12 : numéro obligatoire en mobile money, au format sénégalais, et compatible avec l'opérateur
@@ -241,7 +257,10 @@ class PaiementService
         $operateur = $this->operateur($methode);
 
         if ($operateur === null) {
-            return null; // Carte bancaire : pas de numéro payeur.
+            throw new RegleMetierException(
+                'Moyen de paiement non autorisé.',
+                422
+            );
         }
 
         if (blank($numeroPayeur)) {

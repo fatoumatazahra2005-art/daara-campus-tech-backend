@@ -29,7 +29,7 @@ class CodeListSeeder extends Seeder
             'ModeQuiz'          => [true, ['ENTRAINEMENT', 'EVALUATION']],
             'TypeQuestion'      => [true, ['VRAI_FAUX', 'CHOIX_UNIQUE', 'CHOIX_MULTIPLE']],
             'StatutTentative'   => [true, ['EN_COURS', 'REUSSI', 'ECHOUE']],
-            'MethodePaiement'   => [false, ['WAVE', 'ORANGE_MONEY', 'FREE_MONEY', 'CARTE']],
+            'MethodePaiement'   => [false, ['WAVE', 'ORANGE_MONEY', 'FREE_MONEY']],
             'StatutPaiement'    => [true, ['EN_ATTENTE', 'VALIDE', 'ECHOUE']],
             'StatutRendu'       => [true,['A_FAIRE', 'RENDU', 'A_REPRENDRE', 'CORRIGE', 'EN_RETARD']],
             'Langue' => [true, ['FR', 'EN']],

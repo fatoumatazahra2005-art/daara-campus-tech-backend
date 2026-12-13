@@ -266,12 +266,21 @@ class AbonnementService
                 'credits_hors_ligne' => min($abonnement->credits_hors_ligne + $quota, self::PLAFOND_RELIQUAT * $quota),
             ]);
 
-            $dernierPaiement = Paiement::whereHas('periode', fn ($q) => $q->where('abonnement_id', $abonnement->id))
+            $dernierPaiement = Paiement::with('methode')
+                ->whereHas('periode', fn ($q) => $q->where('abonnement_id', $abonnement->id))
                 ->whereHas('statut', fn ($q) => $q->where('value', 'VALIDE'))
                 ->latest('id')
                 ->first();
 
             if (! $dernierPaiement) {
+                return null;
+            }
+            // Ne pas réutiliser un ancien moyen de paiement non autorisé.
+            if (! in_array(
+                $dernierPaiement->methode?->value,
+                \App\Services\Apprenant\PaiementService::MOBILE_MONEY,
+                true
+            )) {
                 return null;
             }
 
