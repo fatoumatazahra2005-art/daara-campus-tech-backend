@@ -15,7 +15,7 @@ class UpdateFormuleAbonnementRequest extends StoreFormuleAbonnementRequest
             'libelle'                => ['sometimes', 'required', 'string', 'max:100', $this->libelleUnique($id)],
             'description'            => ['sometimes', 'nullable', 'string', 'max:1000'],
             'periodicite_id'         => ['sometimes', 'required', 'integer', $this->periodiciteValide()],
-            'prix'                   => ['sometimes', 'required', 'numeric', 'min:0', 'max:10000000'],
+            'prix' => ['sometimes', 'required', 'integer', 'min:1', 'max:10000000'],
             'nb_echeances_max'       => ['sometimes', 'required', 'integer', 'min:1', 'max:3'],
             'quota_hors_ligne'       => ['sometimes', 'nullable', 'integer', 'min:0', 'max:1000'],
             'jours_essai'            => ['sometimes', 'nullable', 'integer', 'min:0', 'max:90'],

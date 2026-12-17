@@ -345,6 +345,7 @@ class CoursService
         $cours->update([
             'statut_id' => CodeList::idOf('StatutCours', 'EN_ATTENTE_VALIDATION'),
             'motif_refus' => null,
+            'a_relire' => false,
         ]);
 
         return $cours->refresh();
@@ -391,6 +392,7 @@ class CoursService
             'statut_id' => CodeList::idOf('StatutCours', 'REFUSE'),
             'motif_refus' => $motif,
             'valide_par_id' => $administrateur->administrateur->id,
+            'a_relire' => false,
         ]);
 
         return $cours->refresh();

@@ -92,9 +92,19 @@ class PaiementService
 
             $prochain = $periode->paiements()
                 ->whereHas('statut', fn ($q) => $q->whereIn('value', ['EN_ATTENTE', 'ECHOUE']))
+                ->where(function ($q) {
+                    $q->where('numero_echeance', 1)
+                        ->orWhereDate('date_echeance', '<=', today());
+                })
                 ->orderBy('numero_echeance')
-                ->first()
-                ?? throw new RegleMetierException('Toutes les échéances sont déjà réglées.', 409);
+                ->first();
+
+            if (! $prochain) {
+                throw new RegleMetierException(
+                    'Aucune échéance n’est actuellement exigible.',
+                    409
+                );
+            }
 
             $prochain->update([
                 'methode_id' => $methodeId,

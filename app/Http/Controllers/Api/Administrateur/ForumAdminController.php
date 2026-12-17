@@ -6,12 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Models\MessageForum;
 use App\Models\Signalement;
 use App\Models\SujetDiscussion;
+use App\Services\Apprenant\ForumService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /** Consultation du forum par l'administrateur : messages masqués compris. */
 class ForumAdminController extends Controller
 {
+    public function __construct(private ForumService $forum)
+    {
+    }
     /**
      * Sujets : ?recherche=…&technologie_id=…&est_resolu=0|1&avec_signalements=1
      */
@@ -55,7 +59,7 @@ class ForumAdminController extends Controller
     /**
      * Un sujet et TOUS ses messages (masqués compris), avec leurs signalements en attente.
      */
-    public function sujetDetail(SujetDiscussion $sujet): JsonResponse
+    public function sujetDetail(Request $request, SujetDiscussion $sujet): JsonResponse
     {
         $sujet->load(['auteur.role', 'technologie'])->loadCount([
             'messages as nb_messages',
@@ -80,6 +84,10 @@ class ForumAdminController extends Controller
             ->orderBy('id')
             ->limit(500)
             ->get();
+        $votes = $this->forum->votesDe(
+            $request->user(),
+            $messages->pluck('id')->all()
+        );
 
         return response()->json([
             'data' => $this->sujet($sujet, true),
@@ -88,6 +96,12 @@ class ForumAdminController extends Controller
                 'contenu' => $m->contenu,
                 'date_envoi' => $m->date_envoi?->format('Y-m-d H:i:s'),
                 'nb_votes' => (int) $m->nb_votes,
+
+// Indique si l'administrateur a déjà voté.
+                'a_vote' => in_array((int) $m->id, $votes, true),
+
+// Indique si le message appartient à l'administrateur connecté.
+                'est_mon_message' => (int) $m->auteur_id === (int) $request->user()->id,
                 'nb_signalements' => (int) $m->nb_signalements,
                 'signalements_en_attente' => (int) $m->signalements_en_attente,
                 'est_masque' => (bool) $m->est_masque,

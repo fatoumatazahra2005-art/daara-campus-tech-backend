@@ -665,9 +665,16 @@ Route::prefix('v1')->group(function () {
                     'courant'
                 ]);
 
+
+
                 Route::post('abonnement', [
                     AbonnementApprenantController::class,
                     'souscrire'
+                ]);
+
+                Route::patch('abonnement/formule-prochaine-periode', [
+                    AbonnementApprenantController::class,
+                    'changerFormuleProchainePeriode'
                 ]);
 
                 Route::post('abonnement/payer', [

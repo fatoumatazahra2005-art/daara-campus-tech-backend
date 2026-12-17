@@ -13,6 +13,7 @@ class AbonnementService
             'statut',
             'apprenant.utilisateur',
             'formule.periodicite',
+            'periodes.formule.periodicite',
         ]);
 
         if (!empty($filtres['recherche'])) {

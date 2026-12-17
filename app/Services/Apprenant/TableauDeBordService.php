@@ -21,12 +21,19 @@ class TableauDeBordService
 
     public function pour(Utilisateur $utilisateur): array
     {
+
         $apprenant = Apprenant::findOrFail($utilisateur->id);
         $abonnement = $this->acces->abonnementOuvert($utilisateur->id);
 
-        // Fin d'essai appliquée au passage (ACTIF si payé, sinon EN_ATTENTE_PAIEMENT).
         if ($abonnement) {
+            // Fin d'essai appliquée au passage (ACTIF si payé, sinon EN_ATTENTE_PAIEMENT).
             $abonnement = $this->paiements->actualiserFinEssai($abonnement);
+        } else {
+            // Pas d'abonnement ouvert : on garde le dernier (EXPIRE) pour proposer de renouveler.
+            $abonnement = \App\Models\Abonnement::with('statut')
+                ->where('apprenant_id', $utilisateur->id)
+                ->latest('id')
+                ->first();
         }
 
         $enCours = InscriptionCours::with(['cours', 'statut'])
@@ -40,7 +47,7 @@ class TableauDeBordService
                 'prochain_chapitre_id' => $this->prochainChapitre($i),     // « reprendre où j'en suis »
             ])->all();
 
-        $prochainePaiement = $abonnement
+        $prochainePaiement = $abonnement && $abonnement->statut?->value !== 'EXPIRE'
             ? Paiement::with('statut')
                 ->whereHas('periode', fn ($q) => $q->where('abonnement_id', $abonnement->id))
                 ->whereHas('statut', fn ($q) => $q->whereIn('value', ['EN_ATTENTE', 'ECHOUE']))

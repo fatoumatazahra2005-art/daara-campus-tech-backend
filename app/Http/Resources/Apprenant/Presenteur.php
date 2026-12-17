@@ -34,11 +34,20 @@ class Presenteur
             'quota_hors_ligne' => (int) $f->quota_hors_ligne,
             'jours_essai' => (int) $f->jours_essai,
             'limite_chapitres_essai' => $f->limite_chapitres_essai,
+            'active' => (bool) $f->active,
         ];
     }
 
+
+
     public static function periode(PeriodeAbonnement $p): array
     {
+        $p->loadMissing(
+            'formule.periodicite',
+            'paiements.statut',
+            'paiements.methode'
+        );
+
         return [
             'id' => $p->id,
             'numero' => (int) $p->numero,
@@ -47,14 +56,36 @@ class Presenteur
             'prix_paye' => (int) $p->prix_paye,
             'nb_echeances' => (int) $p->nb_echeances,
             'est_essai' => (bool) $p->est_essai,
+
+            // Formule réellement appliquée à cette période.
+            'formule' => $p->formule
+                ? self::formule($p->formule)
+                : null,
+
+            // Paiements associés à cette période.
+            'paiements' => $p->paiements
+                ->map(fn (Paiement $paiement) => self::paiement($paiement))
+                ->values()
+                ->all(),
         ];
     }
+
+
+
 
     public static function abonnement(Abonnement $a): array
     {
         $acces = app(AccesService::class);
-        $a->loadMissing('statut', 'formule.periodicite', 'periodes');
+
+        $a->loadMissing(
+            'statut',
+            'formule.periodicite',
+            'periodes.formule.periodicite'
+        );
+
         $courante = $acces->periodeEnCours($a);
+
+        $courante?->loadMissing('formule.periodicite');
 
         return [
             'id' => $a->id,
@@ -62,11 +93,29 @@ class Presenteur
             'donne_acces' => $acces->donneAcces($a),
             'credits_hors_ligne' => (int) $a->credits_hors_ligne,
             'date_resiliation' => $a->date_resiliation?->toDateString(),
-            'formule' => $a->formule ? self::formule($a->formule) : null,
-            'periode_en_cours' => $courante ? self::periode($courante) : null,
-            'periodes' => $a->periodes->map(fn ($p) => self::periode($p))->values()->all(),
+
+            // Formule choisie pour la prochaine période payante.
+            'formule' => $a->formule
+                ? self::formule($a->formule)
+                : null,
+
+            'formule_prochaine_periode' => $a->formule
+                ? self::formule($a->formule)
+                : null,
+
+            // Formule réellement appliquée à la période actuelle.
+            'periode_en_cours' => $courante
+                ? self::periode($courante)
+                : null,
+
+            // Historique avec la formule réellement appliquée à chaque période.
+            'periodes' => $a->periodes
+                ->map(fn ($p) => self::periode($p))
+                ->values()
+                ->all(),
         ];
     }
+
 
     public static function paiement(Paiement $p): array
     {

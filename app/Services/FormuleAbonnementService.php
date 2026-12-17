@@ -14,7 +14,14 @@ class FormuleAbonnementService
      * Champs figés dès qu'une formule a été souscrite :
      * les abonnés ont accepté ces conditions.
      */
-    private const CHAMPS_FIGES = ['prix', 'periodicite_id', 'duree_jours'];
+    private const CHAMPS_FIGES = [
+        'prix',
+        'periodicite_id',
+        'nb_echeances_max',
+        'quota_hors_ligne',
+        'jours_essai',
+        'limite_chapitres_essai',
+    ];
 
     /**
      * Lister les formules : ?recherche=…&periodicite_id=…&active=true|false
@@ -87,7 +94,10 @@ class FormuleAbonnementService
 
             $formule = FormuleAbonnement::whereKey($formule->id)->lockForUpdate()->firstOrFail();
 
-            if ($formule->abonnements()->exists()) {
+            $estUtilisee = $formule->abonnements()->exists()
+                || $formule->periodes()->exists();
+
+            if ($estUtilisee) {
                 $changes = collect(self::CHAMPS_FIGES)
                     ->filter(fn ($champ) => array_key_exists($champ, $donnees)
                         && (string) $donnees[$champ] !== (string) $formule->getRawOriginal($champ));
@@ -111,18 +121,23 @@ class FormuleAbonnementService
      */
     public function supprimer(FormuleAbonnement $formule): void
     {
-        if ($formule->abonnements()->exists()) {
-            throw new RegleMetierException(
-                'Cette formule ne peut pas être supprimée : elle a déjà des abonnements. Désactivez-la plutôt.'
-            );
-        }
+        DB::transaction(function () use ($formule) {
 
-        if (method_exists($formule, 'periodes') && $formule->periodes()->exists()) {
-            throw new RegleMetierException(
-                'Cette formule ne peut pas être supprimée : elle possède des périodes d’abonnement. Désactivez-la plutôt.'
-            );
-        }
+            $formule = FormuleAbonnement::whereKey($formule->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $formule->delete();
+            if (
+                $formule->abonnements()->exists()
+                || $formule->periodes()->exists()
+            ) {
+                throw new RegleMetierException(
+                    'Cette formule ne peut pas être supprimée : elle est utilisée '
+                    . 'par un abonnement ou une période. Désactivez-la plutôt.'
+                );
+            }
+
+            $formule->delete();
+        });
     }
 }

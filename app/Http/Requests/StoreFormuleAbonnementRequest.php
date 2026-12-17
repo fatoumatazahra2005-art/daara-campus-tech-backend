@@ -18,7 +18,13 @@ class StoreFormuleAbonnementRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if ($this->has('libelle')) {
-            $this->merge(['libelle' => preg_replace('/\s+/', ' ', trim((string) $this->input('libelle')))]);
+            $this->merge([
+                'libelle' => preg_replace(
+                    '/\s+/',
+                    ' ',
+                    trim((string) $this->input('libelle'))
+                )
+            ]);
         }
 
         if ($this->filled('periodicite') && !$this->filled('periodicite_id')) {
@@ -28,6 +34,24 @@ class StoreFormuleAbonnementRequest extends FormRequest
 
             $this->merge(['periodicite_id' => $id]);
         }
+
+        // Gestion de l'essai gratuit
+        if (!$this->exists('jours_essai') && !$this->route('formule')) {
+            // Création sans essai gratuit
+            $this->merge([
+                'jours_essai' => 0,
+                'limite_chapitres_essai' => null,
+            ]);
+        } elseif (
+            $this->exists('jours_essai')
+            && (int) $this->input('jours_essai') <= 0
+        ) {
+            // Désactivation de l'essai gratuit
+            $this->merge([
+                'jours_essai' => 0,
+                'limite_chapitres_essai' => null,
+            ]);
+        }
     }
 
     public function rules(): array
@@ -36,7 +60,7 @@ class StoreFormuleAbonnementRequest extends FormRequest
             'libelle'                => ['required', 'string', 'max:100', $this->libelleUnique()],
             'description'            => ['nullable', 'string', 'max:1000'],
             'periodicite_id'         => ['required', 'integer', $this->periodiciteValide()],
-            'prix'                   => ['required', 'numeric', 'min:0', 'max:10000000'],
+            'prix' => ['required', 'integer', 'min:1', 'max:10000000'],
             'nb_echeances_max'       => ['required', 'integer', 'min:1', 'max:3'],
             'quota_hors_ligne'       => ['nullable', 'integer', 'min:0', 'max:1000'],
             'jours_essai'            => ['nullable', 'integer', 'min:0', 'max:90'],
@@ -51,7 +75,9 @@ class StoreFormuleAbonnementRequest extends FormRequest
             'libelle.required' => 'Le libellé est obligatoire.',
             'periodicite_id.required' => 'Choisissez une périodicité.',
             'prix.required' => 'Le prix est obligatoire.',
-            'prix.min' => 'Le prix ne peut pas être négatif.',
+            'prix.integer' => 'Le prix doit être un nombre entier en FCFA, sans décimales.',
+            'prix.min' => 'Le prix doit être supérieur à zéro.',
+            'prix.max' => 'Le prix ne peut pas dépasser 10 000 000 FCFA.',
             'nb_echeances_max.min' => 'Au moins 1 échéance.',
             'nb_echeances_max.max' => 'Le paiement peut être fractionné en 3 fois au maximum.',
             'jours_essai.max' => 'L’essai gratuit ne peut pas dépasser 90 jours.',
@@ -85,6 +111,12 @@ class StoreFormuleAbonnementRequest extends FormRequest
 
             if ($joursEssai > 0 && (int) $limite < 1) {
                 $v->errors()->add('limite_chapitres_essai', 'Indiquez combien de chapitres sont accessibles pendant l’essai.');
+            }
+            if ($joursEssai <= 0 && $limite !== null) {
+                $v->errors()->add(
+                    'limite_chapitres_essai',
+                    'La limite de chapitres doit être vide lorsqu’aucun essai gratuit n’est configuré.'
+                );
             }
         });
     }

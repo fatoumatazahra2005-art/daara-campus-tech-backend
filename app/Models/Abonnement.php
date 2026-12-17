@@ -58,4 +58,26 @@ class Abonnement extends Model
     {
         return $this->hasOne(PeriodeAbonnement::class, 'abonnement_id')->latestOfMany('numero');
     }
+    /** Période qui contient aujourd'hui (null si aucune). */
+    public function periodeEnCours(): ?PeriodeAbonnement
+    {
+        return $this->periodes
+            ->first(fn ($p) => $p->date_debut->lte(today()) && $p->date_fin->gte(today()));
+    }
+
+    /** Statut fiable même si le cron n'est pas encore passé. */
+    public function getStatutEffectifAttribute(): ?string
+    {
+        $statut = $this->statut?->value;
+
+        if (in_array($statut, ['ACTIF', 'RESILIE'], true)) {
+            $derniere = $this->periodes->last();
+
+            if ($derniere && $derniere->date_fin->lt(today())) {
+                return 'EXPIRE';
+            }
+        }
+
+        return $statut;
+    }
 }

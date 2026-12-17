@@ -29,11 +29,18 @@ class AbonnementApprenantController extends Controller
     }
 
     /** Abonnement en cours (data = null si l'apprenant n'en a pas). La fin d'essai est appliquée au passage. */
+    /** Dernier abonnement de l'apprenant, quel que soit son statut (data = null s'il n'en a jamais eu). */
     public function courant(Request $request): JsonResponse
     {
         $ab = $this->acces->abonnementOuvert($request->user()->id);
 
-        if ($ab) {
+        // Pas d'abonnement ouvert : on renvoie le dernier (expiré), pour que l'app propose de renouveler.
+        if (! $ab) {
+            $ab = \App\Models\Abonnement::with('statut', 'formule.periodicite', 'periodes')
+                ->where('apprenant_id', $request->user()->id)
+                ->latest('id')
+                ->first();
+        } else {
             $ab = $this->paiements->actualiserFinEssai($ab);
         }
 
@@ -61,6 +68,40 @@ class AbonnementApprenantController extends Controller
 
         return response()->json(['data' => Presenteur::paiement($paiement)], 202);
     }
+
+
+    /**
+     * Change la formule prévue pour la prochaine période payante.
+     */
+    public function changerFormuleProchainePeriode(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'formule_id' => [
+                'required',
+                'integer',
+                Rule::exists(FormuleAbonnement::class, 'id'),
+            ],
+        ]);
+
+        $abonnement = $this->acces->abonnementOuvert($request->user()->id)
+            ?? throw new RegleMetierException(
+                'Aucun abonnement en cours.',
+                404
+            );
+
+        $formule = FormuleAbonnement::findOrFail($data['formule_id']);
+
+        $abonnement = $this->abonnements->changerFormuleProchainePeriode(
+            $abonnement,
+            $formule
+        );
+
+        return response()->json([
+            'message' => 'Votre prochaine formule a été mise à jour.',
+            'data' => Presenteur::abonnement($abonnement),
+        ]);
+    }
+
 
     public function resilier(Request $request): JsonResponse
     {

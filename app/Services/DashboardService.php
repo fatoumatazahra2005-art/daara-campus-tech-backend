@@ -119,10 +119,11 @@ class DashboardService
                 'valides' => Paiement::whereHas('statut', function ($query) {
                     $query->where('value', 'VALIDE');
                 })->count(),
-
                 'en_attente' => Paiement::whereHas('statut', function ($query) {
                     $query->where('value', 'EN_ATTENTE');
-                })->count(),
+                })
+                    ->whereNotNull('reference')
+                    ->count(),
 
                 'echoues' => Paiement::whereHas('statut', function ($query) {
                     $query->where('value', 'ECHOUE');
